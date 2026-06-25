@@ -1,52 +1,112 @@
 ```
-  ___  _     _  ____ ___      _ _
- / _ \| |__ (_)/ ___| _ )___| | |_
-| | | | '_ \| | |   | _ \/ -_) |  _|
-| |_| | |_) | | |___|___/\___|_|\__|
- \___/|_.__// |\____|
-          |__/   macOS recon · lowest-level APIs · zero subprocesses
+ ██████╗ ██████╗      ██╗ ██████╗██████╗ ███████╗██╗  ████████╗
+██╔═══██╗██╔══██╗     ██║██╔════╝██╔══██╗██╔════╝██║  ╚══██╔══╝
+██║   ██║██████╔╝     ██║██║     ██████╔╝█████╗  ██║     ██║
+██║   ██║██╔══██╗██   ██║██║     ██╔══██╗██╔══╝  ██║     ██║
+╚██████╔╝██████╔╝╚█████╔╝╚██████╗██████╔╝███████╗███████╗██║
+ ╚═════╝ ╚═════╝  ╚════╝  ╚═════╝╚═════╝ ╚══════╝╚══════╝╚═╝
+        m a c O S   r e c o n   ·   l o w e s t - l e v e l   A P I s
 ```
+
+<p align="center">
+  <img src="https://img.shields.io/badge/platform-macOS%2012%2B-555?logo=apple" alt="platform">
+  <img src="https://img.shields.io/badge/language-Objective--C-438eff" alt="language">
+  <img src="https://img.shields.io/badge/subprocesses-0-2ea44f" alt="zero subprocesses">
+  <img src="https://img.shields.io/badge/modules-18-orange" alt="18 modules">
+  <img src="https://img.shields.io/badge/deps-system%20frameworks%20only-lightgrey" alt="no deps">
+  <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT">
+</p>
 
 # ObjCBelt
 
-A native Objective-C tool for macOS host reconnaissance during authorized purple-team
-engagements. 18 modules covering credentials, persistence, security posture, network, cloud
-configs, and more — with MITRE ATT&CK mapping and JSON/HTML reporting — built to use the
-**lowest-level macOS APIs available** instead of shelling out to `defaults`, `security`,
-`system_profiler`, `lsof`, `dscl`, `sqlite3`, etc.
+A native Objective-C tool for **macOS host reconnaissance** during authorized purple-team
+engagements. 18 modules across credentials, persistence, security posture, network, cloud
+configs, browsers, and more — with MITRE ATT&CK mapping and JSON/HTML reporting.
+
+The twist: ObjCBelt **never shells out**. Where other survey tools spawn `defaults`, `security`,
+`system_profiler`, `lsof`, `dscl`, or `sqlite3`, ObjCBelt reaches for the **lowest-level API that
+backs each of those tools** — a syscall, an IOKit match, a libproc call, a direct sqlite handle.
+No child processes, no `argv` breadcrumbs, no interpreter on disk: one self-contained binary.
 
 Inspired by [SwiftBelt](https://github.com/cedowens/SwiftBelt) by Cedric Owens.
 
-## Why native?
-
-- **No subprocesses.** Every check uses a syscall, framework, or library call directly —
-  nothing spawns `/bin/sh` or an Apple CLI. Smaller process-tree footprint, no `argv` artifacts.
-- **Lowest-level data sources** — examples:
-  - SIP via the `csr_get_active_config` syscall (not `csrutil`)
-  - Listening ports / connections via `libproc` (`proc_pidfdinfo`, the API `lsof` itself uses)
-  - DNS / proxies via `SCDynamicStore`; default gateway + ARP via the `PF_ROUTE` sysctl
-  - Hardware, USB, Thunderbolt, kexts via IOKit (`IOServiceGetMatchingServices`, `KextManagerCopyLoadedKextInfo`)
-  - Screen-lock via `CGSessionCopyCurrentDictionary`; interfaces via `getifaddrs`
-  - TCC / browser / Slack databases via `libsqlite3` opened read-only + `immutable=1` (no temp copy)
-  - Keychains via `SecKeychain*`; AD/MDM via OpenDirectory; plists parsed in-process
-- **Single self-contained binary**, no interpreter, no dependencies beyond system frameworks.
-
-## Build
+## Quick start
 
 ```sh
-make            # produces ./objcbelt
-```
+git clone https://github.com/UnsaltedHash42/objcbelt.git
+cd objcbelt
+make                                # builds ./objcbelt
 
-Requires the Xcode command-line tools (`clang`). Links Foundation, IOKit, SystemConfiguration,
-Security, CoreWLAN, AppKit, CoreGraphics, OpenDirectory, DiskArbitration, and `libsqlite3`.
-
-## Usage
-
-```sh
 ./objcbelt                          # all modules, console output
 ./objcbelt --json --html --mitre    # full scan + reports + ATT&CK annotations
 ./objcbelt credentials cloud        # selected modules only
-./objcbelt --json --diff base.json  # compare against a baseline
+./objcbelt --json --diff base.json  # diff against a baseline
+```
+
+Builds with the Xcode command-line tools (`clang`). Links Foundation, IOKit, SystemConfiguration,
+Security, CoreWLAN, AppKit, CoreGraphics, OpenDirectory, DiskArbitration, and `libsqlite3` — all
+shipped with macOS.
+
+## Sample output
+
+```
+=== SIP, Gatekeeper, FileVault, firewall, remote access status ===
+[info] SIP: enabled
+[medium] Application Firewall is DISABLED
+[medium] Remote Login (SSH) is ON
+
+=== SSH keys, cloud credentials, tokens, keychain info ===
+[high] SSH private keys found (3) [T1552.001]
+    /Users/x/.ssh/id_ed25519
+[high] AWS credential profiles [T1552.001]
+    default, prod
+[critical] Azure access tokens file [T1552.001]
+
+=== Active connections, listening ports, DNS, VPN profiles ===
+[info] Listening services (34) [T1046]
+    ControlCenter:7000
+    sshd:22
+  [success] 9 findings in 1s
+```
+
+## Modules
+
+Every module is one self-registering `OBModule` subclass. `--mitre` appends the technique IDs
+shown below; `--list-modules` prints the live list.
+
+| Module | Surfaces | Lowest-level source | ATT&CK |
+|--------|----------|---------------------|--------|
+| `system_info` | Hostname, OS, hardware, IPs, Wi-Fi, screen-lock, AD bind | `sysctl`, `getifaddrs`, `CGSessionCopyCurrentDictionary`, IOKit, OpenDirectory | T1082, T1016, T1033 |
+| `security_posture` | SIP, Gatekeeper, FileVault, firewall, SSH/ARD, XProtect | `csr_get_active_config`, IOKit APFS, launchd overrides, plists | T1518, T1562.001 |
+| `security_tools` | 26 EDR/AV/monitoring products | `libproc` process scan + path checks | T1518.001 |
+| `tcc_permissions` | Full Disk Access, screen capture, accessibility, cam/mic | `libsqlite3` on `TCC.db` (`auth_value`), `access()` | T1069, T1082 |
+| `local_users` | Accounts, admins, sudoers, logins, pw policy | `getgrnam`, `getgroups`, `utmpx`, OpenDirectory | T1087, T1033, T1069 |
+| `credentials` | SSH keys, AWS/GCP/Azure, kube, gh, `.netrc`, keychains | dir/plist reads, `SecKeychainCopySearchList` | T1552.001, T1555 |
+| `cloud` | Terraform, SSO tokens, DO, Vercel, Fly, npm | scoped dir walks, INI/plist parsing | T1552.001, T1580 |
+| `persistence` | LaunchAgents/Daemons, BTM, cron, hooks, hidden execs | dir walks, `lstat`, plist + `.btm` parsing | T1543, T1547, T1053 |
+| `network` | Listening ports, connections, DNS, VPN, SMB, gateway, ARP | `libproc` sockets, `SCDynamicStore`, `PF_ROUTE` sysctl, `getfsstat` | T1049, T1046, T1135 |
+| `installed_apps` | Apps, kexts, system extensions, CA certs | dir scan, `KextManagerCopyLoadedKextInfo`, `SecItemCopyMatching` | T1518, T1547.006, T1553.004 |
+| `developer_tools` | Homebrew, Docker, Xcode, langs, git config | `readlink`, PATH probes, Cellar/plist reads | T1592.002, T1518 |
+| `browser` | Safari/Chrome/Firefox history, logins, cookies, quarantine | `libsqlite3` read-only `immutable=1`, JSON parse | T1217, T1539, T1552.001 |
+| `shell_history` | Bash/Zsh/Fish, iPython, Atuin + secret patterns | file reads, `NSRegularExpression`, sqlite | T1552.003 |
+| `slack_data` | Slack workspaces, cookies, Teams/Discord | JSON parse, `libsqlite3` | T1539, T1119 |
+| `user_activity` | Clipboard, Airdrop, Bluetooth, recent docs | `NSPasteboard`, `CFPreferences`, plist reads | T1119, T1005 |
+| `usb_devices` | USB/Thunderbolt devices, external volumes, disks | IOKit (`IOUSBHostDevice`, `IOMedia`), `getfsstat` | T1082, T1005 |
+| `icloud` | iCloud account, Find My Mac, Drive, Keychain | plist reads, `SecKeychain*` | T1082, T1552.001 |
+| `mdm_domain` | AD bind, MDM enrollment, Jamf/Intune/Kandji, profiles | OpenDirectory, marker + plist reads | T1082, T1069, T1518 |
+
+## Output
+
+A timestamped `objcbelt_results_*/` directory:
+
+```
+objcbelt_results_20260625_143000/
+├── logs/
+│   ├── system_info.log     # human-readable, per module
+│   ├── system_info.json    # per-module findings (with --json)
+│   └── ...
+├── report.json             # consolidated (--json) — SIEM-ready
+└── report.html             # self-contained dark-theme report (--html)
 ```
 
 ```
@@ -64,60 +124,66 @@ OPTIONS
   --output-dir <dir>   Custom output directory
 ```
 
-Output mirrors BashBelt: a timestamped `objcbelt_results_*/` directory with per-module
-`logs/*.log` (+ `*.json` when `--json`), plus consolidated `report.json` / `report.html`.
+## Adding a module
 
-## Modules
+Drop one `.m` into `src/modules/` and add its name to the order list in `src/main.m`:
 
-Identical coverage to BashBelt: `system_info`, `security_posture`, `security_tools`,
-`tcc_permissions`, `local_users`, `credentials`, `cloud`, `persistence`, `network`,
-`installed_apps`, `developer_tools`, `browser`, `shell_history`, `slack_data`,
-`user_activity`, `usb_devices`, `icloud`, `mdm_domain`. See `--list-modules`.
+```objc
+#import "../ob.h"
 
-Each module is one `OBModule` subclass in `src/modules/`. A module registers itself with
-`OB_REGISTER()` (a `+load` hook) and overrides `moduleName` / `moduleDescription` /
-`mitreTechniques` / `run`. Drop a new `.m` file in `src/modules/` and add its name to the order
-list in `src/main.m` to extend.
+@interface OBMyCheck : OBModule @end
+@implementation OBMyCheck
+OB_REGISTER()                                   // self-registers via +load
++ (NSString *)moduleName { return @"my_check"; }
++ (NSString *)moduleDescription { return @"What it does"; }
++ (NSString *)mitreTechniques { return @"T1082"; }
+
+- (int)run {                                    // 0=success, 1=partial, 2=skipped
+    [self finding:@"high" title:@"Something" details:@"detail" mitre:@"T1082"];
+    [self info:@"context line"];
+    return 0;
+}
+@end
+```
 
 ## Architecture
 
 ```
 objcbelt/
 ├── Makefile
-├── src/
-│   ├── ob.h            # module base class, context, registry, low-level helpers
-│   ├── core.m          # emit/log, module runner, POSIX/sqlite/libproc helpers
-│   ├── json.m          # JSON escaping + finding serialization
-│   ├── mitre.m         # ATT&CK technique/tactic lookup
-│   ├── report.m        # JSON/HTML reports, summary, diff engine
-│   ├── main.m          # CLI parsing, module orchestration
-│   └── modules/*.m     # the 18 modules
+└── src/
+    ├── ob.h            # module base class, run context, registry, low-level helpers
+    ├── core.m          # emit/log, module runner, POSIX/sqlite/libproc helpers
+    ├── json.m          # JSON escaping + finding serialization
+    ├── mitre.m         # ATT&CK technique/tactic lookup
+    ├── report.m        # JSON/HTML reports, summary, diff engine
+    ├── main.m          # CLI parsing, module orchestration
+    └── modules/*.m     # the 18 modules
 ```
 
-## Differences vs the bash version
+## Design notes & honesty caveats
 
-Where modern macOS has removed or root-gated a low-level data source, ObjCBelt prefers an
-honest in-process read over spawning a CLI:
+Where modern macOS removed or root-gated a low-level data source, ObjCBelt prefers an honest
+in-process read over spawning a CLI:
 
-- **Gatekeeper master switch** lives in the root-only `/var/db/SystemPolicy` database on current
-  macOS. Without root, the module reports "undetermined (root required)" rather than parsing
-  `spctl` output.
-- **FileVault**: reports the Data-role APFS volume's `Encrypted` state via IOKit. On Apple
-  Silicon the data volume is always encrypted at rest, so this reflects volume encryption rather
-  than specifically whether a passphrase protects the key.
-- **Application Firewall**: read from `com.apple.alf.plist`; absence of the live plist is treated
-  as disabled (matching `socketfilterfw`'s own default behavior).
-- **TCC**: queries the modern `auth_value >= 2` schema (falling back to the legacy `allowed = 1`),
-  fixing a latent bug in the bash version that only checked `allowed`.
-- **Bluetooth paired devices** are read from `com.apple.Bluetooth.plist` rather than the
-  IOBluetooth API, which blocks on hosts without a Bluetooth daemon.
-- **Docker / language runtimes**: reported by presence and path. Live version strings and
-  running-container lists require executing those binaries, which the no-subprocess design avoids.
+- **Gatekeeper** master switch lives in the root-only `/var/db/SystemPolicy` database. Without
+  root the module reports *undetermined (root required)* rather than parsing `spctl` output.
+- **FileVault** reports the Data-role APFS volume's `Encrypted` state via IOKit. On Apple Silicon
+  the data volume is always encrypted at rest, so this reflects volume encryption rather than
+  specifically whether a passphrase wraps the key.
+- **Application Firewall** is read from `com.apple.alf.plist`; an absent live plist is treated as
+  disabled — matching `socketfilterfw`'s own default behavior.
+- **TCC** queries the modern `auth_value >= 2` schema (falling back to legacy `allowed = 1`),
+  fixing a latent bug in BashBelt that only ever checked `allowed`.
+- **Bluetooth** paired devices come from `com.apple.Bluetooth.plist`, not the IOBluetooth API
+  (which blocks initializing CoreBluetooth on hosts with no Bluetooth daemon).
+- **Docker / language runtimes** are reported by presence and path; live versions and running
+  containers require executing those binaries, which the no-subprocess design avoids.
 
 ## Legal
 
-For authorized security assessments only. Ensure written permission before running on any system
-you do not own.
+For authorized security assessments only. Ensure you have written permission before running on
+any system you do not own. Unauthorized use may violate local laws.
 
 ## License
 
