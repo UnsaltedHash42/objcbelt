@@ -1,0 +1,6 @@
+objcbelt
+objcbelt_results_*/
+*.o
+.DS_Store
+*.swp
+*.swo
